@@ -19,9 +19,9 @@ HF_TOKEN=os.getenv("HF_TOKEN","")
 MUSIC_SPACE_URL=os.getenv("MUSIC_SPACE_URL","").strip()
 VIDEO_SPACE_URL=os.getenv("VIDEO_SPACE_URL","").strip()
 MUSIC_SPACE_API=os.getenv("MUSIC_SPACE_API","/predict")
-VIDEO_SPACE_API=os.getenv("VIDEO_SPACE_API","/predict")
+VIDEO_SPACE_API=os.getenv("VIDEO_SPACE_API","/generate_video")
 MUSIC_SPACE_ARGS=os.getenv("MUSIC_SPACE_ARGS_JSON",'["$prompt"]')
-VIDEO_SPACE_ARGS=os.getenv("VIDEO_SPACE_ARGS_JSON",'["$prompt"]')
+VIDEO_SPACE_ARGS=os.getenv("VIDEO_SPACE_ARGS_JSON",'[null,null,"$scene_prompt","$duration","Image-to-Video",true,42,true,512,768,null]')
 VIDEO_SCENE_SECONDS=int(os.getenv("VIDEO_SCENE_SECONDS","10"))
 VIDEO_90_SCENES=9
 
