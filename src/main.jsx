@@ -1,0 +1,51 @@
+import React, { useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Music2, Video, AudioLines, Play, Square, Sparkles, Disc3, Library, Settings2, LoaderCircle, WandSparkles } from 'lucide-react';
+import './style.css';
+
+function App() {
+  const [tab,setTab]=useState('music');
+  const [prompt,setPrompt]=useState('');
+  const [status,setStatus]=useState('Checking AI connections…');
+  const [health,setHealth]=useState(null);
+  const [busy,setBusy]=useState(false);
+  const [result,setResult]=useState(null);
+  const [history,setHistory]=useState([]);
+  const [tempo,setTempo]=useState(110);
+  const [playing,setPlaying]=useState(false);
+
+  useEffect(()=>{fetch('/api/health').then(r=>r.json()).then(d=>{setHealth(d);setStatus('Studio ready')}).catch(()=>setStatus('Start the model server to enable AI generation'))},[]);
+  async function generate() {
+    if(!prompt.trim()) return;
+    setBusy(true); setResult(null); setStatus('Sending your idea to the AI model…');
+    try {
+      const r=await fetch('/api/generate/'+tab,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt})});
+      const d=await r.json();
+      if(!r.ok) throw new Error(d.error||'Generation could not start');
+      setResult(d.prediction);
+      setHistory(h=>[{type:tab,prompt,id:d.prediction?.id||'queued',date:new Date().toLocaleString()},...h]);
+      setStatus('Generation submitted');
+    } catch(e){setStatus(e.message)}
+    finally{setBusy(false)}
+  }
+  async function poll() {
+    if(!result?.id) return;
+    try { const r=await fetch('/api/predictions/'+result.id); const d=await r.json(); setResult(d); setStatus('Generation: '+d.status); }
+    catch(e){setStatus(e.message)}
+  }
+  return <main className="shell">
+    <header><div className="brand"><div className="logo"><AudioLines size={25}/></div><div><h1>D-rockin<span>&</span>rollin</h1><p>YOUR AI MUSIC & VIDEO STUDIO</p></div></div><div className="live"><i/> {status}</div></header>
+    <section className="hero"><div className="eyebrow"><Sparkles size={14}/> CREATE WITHOUT LIMITS</div><h2>Turn your ideas<br/><em>into sound & vision.</em></h2><p>Build beats, dream up songs, and bring music videos to life with AI.</p></section>
+    <nav>{[['music',Music2,'Music lab'],['video',Video,'Video lab'],['beats',Disc3,'Beat pad'],['library',Library,'My projects']].map(([id,Icon,label])=><button className={tab===id?'active':''} onClick={()=>setTab(id)} key={id}><Icon size={17}/>{label}</button>)}</nav>
+    {tab==='music'||tab==='video'?<section className="panel">
+      <div className="panel-title"><div className="round"><WandSparkles/></div><div><h3>{tab==='music'?'AI music creator':'AI video creator'}</h3><p>{tab==='music'?'Describe the sound you want to hear.':'Describe the visuals you want to see.'}</p></div></div>
+      <label>{tab==='music'?'YOUR MUSIC IDEA':'YOUR VIDEO IDEA'}</label>
+      <textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={tab==='music'?'Example: An upbeat rock anthem with electric guitar, powerful drums, and an unforgettable chorus…':'Example: A cinematic night drive through a neon city, energetic cuts timed to a rock soundtrack…'}/>
+      <div className="actions"><span>Be descriptive for the best results</span><button className="generate" onClick={generate} disabled={busy||!prompt.trim()}>{busy?<LoaderCircle className="spin"/>:<Sparkles size={17}/>} Generate {tab==='music'?'music':'video'}</button></div>
+      {result&&<div className="result"><b>AI job: {result.status||'submitted'}</b><p>{result.output?String(result.output):'Your request was accepted. Check status for the finished result.'}</p><button onClick={poll}>Refresh generation status</button></div>}
+      <div className="provider"><span>MODEL CONNECTIONS</span><b className={health?.providers?.replicate?'connected':''}>{health?.providers?.replicate?'Provider connected':'Provider not configured'}</b></div>
+    </section>:tab==='beats'?<section className="panel"><div className="panel-title"><div className="round"><Disc3/></div><div><h3>Quick beat pad</h3><p>Tap the pads to build a rhythm in your browser.</p></div></div><div className="tempo">TEMPO <strong>{tempo} BPM</strong><input type="range" min="60" max="180" value={tempo} onChange={e=>setTempo(+e.target.value)}/></div><div className="pads">{['Kick','Snare','Hi-hat','Clap','Tom','Crash','Rim','Shaker'].map((n,i)=><button key={n} onClick={e=>{e.currentTarget.classList.add('hit');setTimeout(()=>e.currentTarget.classList.remove('hit'),160)}}><span>{['🥁','🥁','🔔','👏','🪘','✨','🔊','🎵'][i]}</span>{n}</button>)}</div><p className="hint">Beat pad preview interface — connect sample audio assets to enable sound playback.</p></section>:<section className="panel"><div className="panel-title"><div className="round"><Library/></div><div><h3>My projects</h3><p>Your recent AI generation requests.</p></div></div>{history.length?history.map((h,i)=><div className="history" key={i}><span>{h.type==='music'?'♫':'▶'}</span><div><b>{h.prompt}</b><small>{h.type} · {h.date}</small></div><code>{h.id}</code></div>):<div className="empty">Your creations will appear here after you generate music or video.</div>}</section>}
+    <footer><span> D-ROCKIN&ROLLIN © 2026</span><span><Settings2 size={13}/> AI server status: {health?'reachable':'offline'}</span></footer>
+  </main>
+}
+createRoot(document.getElementById('root')).render(<App/>);
