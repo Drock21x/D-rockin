@@ -244,15 +244,45 @@ async def call_video_engine_with_fallback(payload,label="video",default_ext=".mp
 async def health():
     return {"ok":True,"app":"D-rockin&rollin"}
 
+async def probe_gradio_space(space_url):
+    if not space_url:
+        return False
+    def check():
+        from gradio_client import Client
+        client=Client(space_url,hf_token=HF_TOKEN or None,verbose=False)
+        info=client.view_api(return_format="dict")
+        endpoints=info.get("named_endpoints",{}) if isinstance(info,dict) else {}
+        return bool(endpoints)
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(check),timeout=18)
+    except Exception:
+        return False
+
+
+async def any_space_reachable(primary,fallbacks):
+    spaces=[]
+    if primary:
+        spaces.append(primary)
+    spaces.extend(x for x in fallbacks if x and x not in spaces)
+    if not spaces:
+        return False
+    checks=await asyncio.gather(*(probe_gradio_space(x) for x in spaces))
+    return any(checks)
+
+
 @app.get("/api/engines")
 async def engines():
-    return {"music":bool(MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES or MUSICGEN_URL or VOCAL_URL),
-            "vocals":bool(VOCAL_URL or MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES),
-            "video":bool(VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES or VIDEO_URL),
-            "beat":bool(MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES or BEAT_URL or MUSICGEN_URL),
-            "music_video":bool((VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES or VIDEO_URL) and (MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES or VOCAL_URL or MUSICGEN_URL)),
-            "music_provider":"Hugging Face Spaces" if MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES else "Custom HTTP" if MUSICGEN_URL else "Not configured",
-            "video_provider":"Hugging Face Spaces" if VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES else "Custom HTTP" if VIDEO_URL else "Not configured"}
+    music_configured=bool(MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES or MUSICGEN_URL or VOCAL_URL)
+    video_configured=bool(VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES or VIDEO_URL)
+    music_live=await any_space_reachable(MUSIC_SPACE_URL,MUSIC_FALLBACK_SPACES) if MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES else bool(MUSICGEN_URL or VOCAL_URL)
+    video_live=await any_space_reachable(VIDEO_SPACE_URL,VIDEO_FALLBACK_SPACES) if VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES else bool(VIDEO_URL)
+    return {"music":music_live,"music_configured":music_configured,
+            "vocals":bool(VOCAL_URL or music_live),
+            "video":video_live,"video_configured":video_configured,
+            "beat":bool(music_live or BEAT_URL or MUSICGEN_URL),
+            "music_video":bool(music_live and video_live),
+            "music_provider":"MusicGen · Hugging Face Space" if music_live and (MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES) else "Custom HTTP" if music_live else "Configured but unavailable" if music_configured else "Not configured",
+            "video_provider":"Omni Video Factory · Hugging Face Space" if video_live and (VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES) else "Custom HTTP" if video_live else "Configured but unavailable" if video_configured else "Not configured"}
 
 @app.post("/api/music")
 async def music(req:GenerateRequest):
