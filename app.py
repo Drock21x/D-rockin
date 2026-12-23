@@ -122,7 +122,7 @@ def call_gradio_space(space_url,api_name,args_json,payload,label,default_ext):
                 if score >= 6: candidates.append((score,endpoint_name,params))
             if not candidates:
                 available=', '.join(endpoints.keys()) or 'no named endpoints'
-                raise ValueError('Could not identify a video-generation endpoint. Available endpoints: '+available)
+                raise ValueError(f'Could not identify a {label} generation endpoint. Available endpoints: '+available)
             candidates.sort(reverse=True,key=lambda item:item[0])
             _, selected_name, params=candidates[0]
             prompt=payload.get('prompt','') if is_music else payload.get('scene_prompt',payload.get('prompt',''))
@@ -188,7 +188,7 @@ async def call_engine(url,payload,label,default_ext,space_url="",api_name="/pred
         raise HTTPException(502,detail=f"Could not reach {label} engine ({exc.__class__.__name__}).")
 
 
-async async def call_music_engine_with_fallback(payload,label="music",default_ext=".wav"):
+async def call_music_engine_with_fallback(payload,label="music",default_ext=".wav"):
     providers=[]
     if MUSIC_SPACE_URL:
         providers.append(("space",MUSIC_SPACE_URL,MUSIC_SPACE_API,MUSIC_SPACE_ARGS))
@@ -248,9 +248,9 @@ async def health():
 async def engines():
     return {"music":bool(MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES or MUSICGEN_URL or VOCAL_URL),
             "vocals":bool(VOCAL_URL or MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES),
-            "video":bool(VIDEO_SPACE_URL or VIDEO_URL),
+            "video":bool(VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES or VIDEO_URL),
             "beat":bool(MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES or BEAT_URL or MUSICGEN_URL),
-            "music_video":bool((VIDEO_SPACE_URL or VIDEO_URL) and (MUSIC_SPACE_URL or VOCAL_URL or MUSICGEN_URL)),
+            "music_video":bool((VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES or VIDEO_URL) and (MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES or VOCAL_URL or MUSICGEN_URL)),
             "music_provider":"Hugging Face Spaces" if MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES else "Custom HTTP" if MUSICGEN_URL else "Not configured",
             "video_provider":"Hugging Face Spaces" if VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES else "Custom HTTP" if VIDEO_URL else "Not configured"}
 
