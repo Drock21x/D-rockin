@@ -18,6 +18,8 @@ LIBRARY=OUT/"library.json"
 # Optional public/private Hugging Face Gradio Spaces. Keep tokens on the server.
 HF_TOKEN=os.getenv("HF_TOKEN","")
 STABILITY_API_KEY=os.getenv("STABILITY_API_KEY","").strip()
+ELEVENLABS_API_KEY=os.getenv("ELEVENLABS_API_KEY","").strip()
+ELEVENLABS_MUSIC_MODEL=os.getenv("ELEVENLABS_MUSIC_MODEL","music_v2_5").strip()
 STABILITY_AUDIO_MODEL=os.getenv("STABILITY_AUDIO_MODEL","stable-audio-2.5").strip()
 MUSIC_SPACE_URL=os.getenv("MUSIC_SPACE_URL","").strip()
 VIDEO_SPACE_URL=os.getenv("VIDEO_SPACE_URL","FrameAI4687/Omni-Video-Factory").strip()
@@ -247,13 +249,50 @@ async def call_stability_music(payload, label="music", default_ext=".mp3"):
         raise HTTPException(502,detail=f"Could not reach Stability AI ({exc.__class__.__name__}).")
 
 
+async def call_elevenlabs_music(payload,label="music",default_ext=".mp3"):
+    """Generate full songs with optional sung vocals using Eleven Music."""
+    if not ELEVENLABS_API_KEY:
+        raise HTTPException(503,detail="Vocal song generation is not enabled yet. An ElevenLabs Music API key must be configured on the server by its account owner.")
+    instrumental=str(payload.get("mode","song")).lower() in ("instrumental","instrumental_only")
+    prompt=str(payload.get("prompt","")).strip()
+    lyrics=str(payload.get("lyrics","") or "").strip()
+    if not instrumental:
+        prompt += "\\n\\nCreate a complete song with clearly audible sung vocals. "
+        if lyrics:
+            prompt += "Use these user-provided original lyrics exactly, preserving the section labels and wording:\\n" + lyrics
+        else:
+            prompt += "Write original lyrics that fit the theme and sing them; include verses and a memorable chorus."
+    body={"prompt":prompt[:4100],"music_length_ms":max(3000,min(600000,int(payload.get("duration",30))*1000)),
+          "model_id":ELEVENLABS_MUSIC_MODEL,"force_instrumental":instrumental}
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(900,connect=20)) as client:
+            response=await client.post("https://api.elevenlabs.io/v1/music?output_format=mp3_48000_192",
+                headers={"xi-api-key":ELEVENLABS_API_KEY,"Content-Type":"application/json","Accept":"audio/mpeg"},
+                json=body)
+            if response.status_code >= 400:
+                if response.status_code in (401,403):
+                    raise HTTPException(503,detail="ElevenLabs rejected the configured API key or the account does not have Music API access.")
+                if response.status_code == 429:
+                    raise HTTPException(429,detail="ElevenLabs Music usage limit reached. Please wait before trying again.")
+                raise HTTPException(502,detail=f"ElevenLabs Music returned HTTP {response.status_code}: {response.text[:240]}")
+            if not response.content or "json" in response.headers.get("content-type","").lower():
+                raise HTTPException(502,detail="ElevenLabs Music did not return an audio file.")
+            name=uuid.uuid4().hex+".mp3"
+            (OUT/name).write_bytes(response.content)
+            return name
+    except HTTPException:
+        raise
+    except httpx.HTTPError as exc:
+        raise HTTPException(502,detail=f"Could not reach ElevenLabs Music ({exc.__class__.__name__}).")
+
+
 async def call_music_engine_with_fallback(payload,label="music",default_ext=".mp3"):
     # Music generation now uses Stability AI, not Hugging Face Spaces.
     if STABILITY_API_KEY:
         return await call_stability_music(payload,label,default_ext)
     if MUSICGEN_URL:
         return await call_engine(MUSICGEN_URL,payload,label,default_ext)
-    raise HTTPException(503,detail="No music-generation provider is ready. Add STABILITY_API_KEY in Render Environment to enable Stability AI music generation. This provider creates instrumental music, not sung vocals.")
+    raise HTTPException(503,detail="No music-generation provider is ready. Configure ELEVENLABS_API_KEY for sung vocals and full songs, or STABILITY_API_KEY for instrumentals.")
 
 
 async def call_video_engine_with_fallback(payload,label="video",default_ext=".mp4"):
@@ -315,16 +354,16 @@ async def any_space_reachable(primary,fallbacks):
 @app.get("/api/engines")
 async def engines():
     # Report AI generation availability from configured model endpoints.
-    music_configured=bool(STABILITY_API_KEY or MUSICGEN_URL)
+    music_configured=bool(ELEVENLABS_API_KEY or STABILITY_API_KEY or MUSICGEN_URL)
     video_configured=bool(VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES or VIDEO_URL)
     music_live=music_configured
     video_live=await any_space_reachable(VIDEO_SPACE_URL,VIDEO_FALLBACK_SPACES) if VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES else bool(VIDEO_URL)
     return {"music":music_live,"music_configured":music_configured,
-            "vocals":bool(VOCAL_URL),
+            "vocals":bool(ELEVENLABS_API_KEY or VOCAL_URL),
             "video":video_live,"video_configured":video_configured,
             "beat":bool(music_live or BEAT_URL or MUSICGEN_URL),
             "music_video":bool(music_live and video_live),
-            "music_provider":"Stability AI · Stable Audio" if STABILITY_API_KEY and music_live else "Stability AI key required" if not MUSICGEN_URL else "Custom AI music endpoint",
+            "music_provider":"Eleven Music · vocals + instrumentals" if ELEVENLABS_API_KEY else "Stability AI · instrumentals" if STABILITY_API_KEY else "Music API key required" if not MUSICGEN_URL else "Custom AI music endpoint",
             "video_provider":"Omni Video Factory · Hugging Face Space" if video_live and (VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES) else "Custom HTTP" if video_live else "Configured but unavailable" if video_configured else "Not configured"}
 
 @app.post("/api/music")
@@ -332,7 +371,7 @@ async def music(req:GenerateRequest):
     # Generate original audio through the configured AI music model.
     # Catalog search remains a separate, explicitly labeled fallback endpoint.
     name=await call_music_engine_with_fallback(req.model_dump(),"music",".wav")
-    item=save_project(name,"music",req,{"provider":MUSIC_SPACE_URL or MUSICGEN_URL or "configured AI music engine"})
+    item=save_project(name,"music",req,{"provider":"Eleven Music" if ELEVENLABS_API_KEY else "Stability AI" if STABILITY_API_KEY else MUSICGEN_URL or "configured AI music engine"})
     return {"ok":True,"file":item["url"],"provider":"AI music generation","project":item}
 
 @app.post("/api/music-library")
