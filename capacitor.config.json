@@ -1,0 +1,11 @@
+{
+  "appId": "com.drockin.rollin",
+  "appName": "D-rockin&rollin",
+  "webDir": "static",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}
