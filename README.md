@@ -53,3 +53,21 @@ Deploy the web app on HTTPS, open it in Chrome and select Install app / Add to H
 ## Production safety
 
 Add authentication, quotas, rate limits, upload limits and HTTPS before exposing generation endpoints publicly. Do not expose private tokens in browser JavaScript or commit them to GitHub. Review each Space's license, usage terms, privacy policy and output restrictions.
+
+
+## 90-second video mode
+
+The Video Lab includes a 90-second option. The backend generates nine 10-second scenes
+sequentially, then uses FFmpeg to join them into one MP4. Each scene prompt adds a
+different shot direction while asking the model to keep the same visual style and subjects.
+
+To enable it, configure `VIDEO_SPACE_URL`, `VIDEO_SPACE_API`, and
+`VIDEO_SPACE_ARGS_JSON` for a **running** Gradio video Space whose API returns a
+downloadable video file. The scene prompt placeholder is `$scene_prompt`; duration
+is passed as `$duration`. The API argument order must match that Space's
+"Use via API" documentation. Do not use a Space that is paused or showing a runtime error.
+
+Free ZeroGPU usage is limited and queued. Nine scenes may exceed a free account's
+daily GPU allowance, so a 90-second export is not guaranteed to finish in one day.
+The feature is implemented, but it is not live-connected until a working provider
+and its exact API arguments are configured and tested.
