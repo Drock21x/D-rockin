@@ -278,25 +278,24 @@ async def any_space_reachable(primary,fallbacks):
 
 @app.get("/api/engines")
 async def engines():
-    music_configured=bool(MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES or MUSICGEN_URL or VOCAL_URL)
+    # Music uses the public SoundFreely catalog as the primary no-signup source.
+    music_configured=True
     video_configured=bool(VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES or VIDEO_URL)
-    music_live=await any_space_reachable(MUSIC_SPACE_URL,MUSIC_FALLBACK_SPACES) if MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES else bool(MUSICGEN_URL or VOCAL_URL)
+    music_live=True
     video_live=await any_space_reachable(VIDEO_SPACE_URL,VIDEO_FALLBACK_SPACES) if VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES else bool(VIDEO_URL)
     return {"music":music_live,"music_configured":music_configured,
             "vocals":bool(VOCAL_URL),
             "video":video_live,"video_configured":video_configured,
             "beat":bool(music_live or BEAT_URL or MUSICGEN_URL),
             "music_video":bool(music_live and video_live),
-            "music_provider":"MusicGen · Hugging Face Space" if music_live and (MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES) else "Custom HTTP" if music_live else "Configured but unavailable" if music_configured else "Not configured",
+            "music_provider":"SoundFreely · licensed music catalog" if music_live else "Not configured",
             "video_provider":"Omni Video Factory · Hugging Face Space" if video_live and (VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES) else "Custom HTTP" if video_live else "Configured but unavailable" if video_configured else "Not configured"}
 
 @app.post("/api/music")
 async def music(req:GenerateRequest):
-    mode=(req.mode or "song").lower()
-    url=VOCAL_URL if mode in ("song","rap","vocals") and VOCAL_URL else BEAT_URL if mode=="beat" and BEAT_URL else MUSICGEN_URL
-    name=await call_music_engine_with_fallback(req.model_dump(),"music",".wav")
-    item=save_project(name,mode,req)
-    return {"ok":True,"file":item["url"],"project":item}
+    # Primary no-signup music provider: SoundFreely's licensed catalog.
+    # This returns a playable existing track, not a custom AI-generated song.
+    return await music_library(req)
 
 @app.post("/api/music-library")
 async def music_library(req:GenerateRequest):
