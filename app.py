@@ -16,15 +16,16 @@ LIBRARY=OUT/"library.json"
 
 # Optional public/private Hugging Face Gradio Spaces. Keep tokens on the server.
 HF_TOKEN=os.getenv("HF_TOKEN","")
-MUSIC_SPACE_URL=os.getenv("MUSIC_SPACE_URL","").strip()
+MUSIC_SPACE_URL=os.getenv("MUSIC_SPACE_URL","facebook/MusicGen").strip()
 VIDEO_SPACE_URL=os.getenv("VIDEO_SPACE_URL","FrameAI4687/Omni-Video-Factory").strip()
-MUSIC_SPACE_API=os.getenv("MUSIC_SPACE_API","/predict")
+MUSIC_SPACE_API=os.getenv("MUSIC_SPACE_API","auto")
 VIDEO_SPACE_API=os.getenv("VIDEO_SPACE_API","auto")
 MUSIC_SPACE_ARGS=os.getenv("MUSIC_SPACE_ARGS_JSON",'["$prompt"]')
 VIDEO_SPACE_ARGS=os.getenv("VIDEO_SPACE_ARGS_JSON",'[null,null,"$scene_prompt","$duration","Image-to-Video",true,42,true,512,768,null]')
 VIDEO_SCENE_SECONDS=int(os.getenv("VIDEO_SCENE_SECONDS","20"))
 VIDEO_90_SCENES=5
 VIDEO_FALLBACK_SPACES=[x.strip() for x in os.getenv("VIDEO_FALLBACK_SPACES","").split(",") if x.strip()]
+MUSIC_FALLBACK_SPACES=[x.strip() for x in os.getenv("MUSIC_FALLBACK_SPACES","").split(",") if x.strip()]
 
 # Optional custom HTTP inference endpoints (JSON in, raw media bytes out).
 MUSICGEN_URL=os.getenv("MUSICGEN_URL","").rstrip("/")
@@ -99,7 +100,7 @@ def call_gradio_space(space_url,api_name,args_json,payload,label,default_ext):
         raise HTTPException(503,detail='Install gradio_client to use cloud Spaces (see requirements.txt).')
     try:
         client=Client(space_url,hf_token=HF_TOKEN or None,verbose=False)
-        if api_name == 'auto':
+        if api_name in ('auto','music_auto','video_auto'):
             info=client.view_api(return_format='dict')
             endpoints=info.get('named_endpoints',{}) if isinstance(info,dict) else {}
             candidates=[]
@@ -108,31 +109,40 @@ def call_gradio_space(space_url,api_name,args_json,payload,label,default_ext):
                 returns=endpoint.get('returns',[]) or []
                 labels=' '.join(str(p.get('label','')) for p in params).lower()
                 output_labels=' '.join(str(p.get('label',''))+' '+str(p.get('component','')) for p in returns).lower()
+                is_music = label.lower().startswith('music')
                 score=0
-                if 'prompt' in labels: score += 4
-                if any(word in labels for word in ('scene count','number of scenes','seconds per scene','resolution')): score += 3
-                if any(word in output_labels for word in ('video','file')): score += 4
-                if any(word in endpoint_name.lower() for word in ('text','video','generate','submit')): score += 2
+                if 'prompt' in labels or 'description' in labels: score += 4
+                if is_music:
+                    if any(word in output_labels for word in ('audio','music','file')): score += 5
+                    if any(word in endpoint_name.lower() for word in ('music','audio','generate','predict')): score += 2
+                else:
+                    if any(word in labels for word in ('scene count','number of scenes','seconds per scene','resolution')): score += 3
+                    if any(word in output_labels for word in ('video','file')): score += 4
+                    if any(word in endpoint_name.lower() for word in ('text','video','generate','submit')): score += 2
                 if score >= 6: candidates.append((score,endpoint_name,params))
             if not candidates:
                 available=', '.join(endpoints.keys()) or 'no named endpoints'
                 raise ValueError('Could not identify a video-generation endpoint. Available endpoints: '+available)
             candidates.sort(reverse=True,key=lambda item:item[0])
             _, selected_name, params=candidates[0]
-            prompt=payload.get('scene_prompt',payload.get('prompt',''))
+            prompt=payload.get('prompt','') if is_music else payload.get('scene_prompt',payload.get('prompt',''))
             args=[]
             for param in params:
                 label_text=str(param.get('label','')).lower().replace('_',' ')
                 default=param.get('parameter_default',None)
-                if 'scene count' in label_text or 'number of scenes' in label_text: value=4
-                elif 'seconds per scene' in label_text or 'scene duration' in label_text: value=5
-                elif 'resolution' in label_text: value=512
-                elif 'mode' in label_text or 'task' in label_text: value='Text to Video'
-                elif 'prompt' in label_text or 'description' in label_text: value=prompt
-                elif 'auto prompt' in label_text: value=False
-                elif 'manual prompt' in label_text: value=True
-                elif any(word in label_text for word in ('image','upload','file','video input')): value=None
-                elif 'aspect' in label_text: value='16:9'
+                if 'prompt' in label_text or 'description' in label_text: value=prompt
+                elif is_music and 'duration' in label_text: value=min(30,max(1,int(payload.get('duration',12))))
+                elif is_music and 'lyrics' in label_text: value=payload.get('lyrics','') or None
+                elif is_music and 'model' in label_text: value=default or 'facebook/musicgen-small'
+                elif is_music and any(word in label_text for word in ('melody','audio input','upload')): value=None
+                elif not is_music and ('scene count' in label_text or 'number of scenes' in label_text): value=4
+                elif not is_music and ('seconds per scene' in label_text or 'scene duration' in label_text): value=5
+                elif not is_music and 'resolution' in label_text: value=512
+                elif not is_music and ('mode' in label_text or 'task' in label_text): value='Text to Video'
+                elif not is_music and 'auto prompt' in label_text: value=False
+                elif not is_music and 'manual prompt' in label_text: value=True
+                elif not is_music and any(word in label_text for word in ('image','upload','file','video input')): value=None
+                elif not is_music and 'aspect' in label_text: value='16:9'
                 else: value=default
                 args.append(value)
             result=client.predict(*args,api_name=selected_name)
@@ -178,6 +188,32 @@ async def call_engine(url,payload,label,default_ext,space_url="",api_name="/pred
         raise HTTPException(502,detail=f"Could not reach {label} engine ({exc.__class__.__name__}).")
 
 
+async async def call_music_engine_with_fallback(payload,label="music",default_ext=".wav"):
+    providers=[]
+    if MUSIC_SPACE_URL:
+        providers.append(("space",MUSIC_SPACE_URL,MUSIC_SPACE_API,MUSIC_SPACE_ARGS))
+    for space in MUSIC_FALLBACK_SPACES:
+        if space and space != MUSIC_SPACE_URL:
+            providers.append(("space",space,"auto",'["$prompt"]'))
+    if MUSICGEN_URL:
+        providers.append(("http",MUSICGEN_URL,"",""))
+    if not providers:
+        raise HTTPException(503,detail="No music provider is configured.")
+    failures=[]
+    for kind,url,api,args in providers:
+        try:
+            if kind=="space":
+                return await call_engine("",payload,label,default_ext,url,api,args)
+            return await call_engine(url,payload,label,default_ext)
+        except HTTPException as exc:
+            if exc.status_code == 429:
+                raise
+            failures.append(f"{url}: {exc.detail}")
+            if exc.status_code not in (502,503,504):
+                raise
+    raise HTTPException(503,detail="All configured music providers are temporarily unavailable. "+" | ".join(failures)[:500])
+
+
 async def call_video_engine_with_fallback(payload,label="video",default_ext=".mp4"):
     # Fail over only for outages/runtime errors. Never hop providers to evade a quota.
     providers=[]
@@ -210,18 +246,19 @@ async def health():
 
 @app.get("/api/engines")
 async def engines():
-    return {"music":bool(MUSIC_SPACE_URL or MUSICGEN_URL or VOCAL_URL),
-            "vocals":bool(VOCAL_URL or MUSIC_SPACE_URL),
+    return {"music":bool(MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES or MUSICGEN_URL or VOCAL_URL),
+            "vocals":bool(VOCAL_URL or MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES),
             "video":bool(VIDEO_SPACE_URL or VIDEO_URL),
-            "beat":bool(MUSIC_SPACE_URL or BEAT_URL or MUSICGEN_URL),
+            "beat":bool(MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES or BEAT_URL or MUSICGEN_URL),
             "music_video":bool((VIDEO_SPACE_URL or VIDEO_URL) and (MUSIC_SPACE_URL or VOCAL_URL or MUSICGEN_URL)),
-            "provider":"Hugging Face Spaces" if MUSIC_SPACE_URL or VIDEO_SPACE_URL else "Custom HTTP" if any((MUSICGEN_URL,VOCAL_URL,VIDEO_URL,BEAT_URL)) else "Not configured"}
+            "music_provider":"Hugging Face Spaces" if MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES else "Custom HTTP" if MUSICGEN_URL else "Not configured",
+            "video_provider":"Hugging Face Spaces" if VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES else "Custom HTTP" if VIDEO_URL else "Not configured"}
 
 @app.post("/api/music")
 async def music(req:GenerateRequest):
     mode=(req.mode or "song").lower()
     url=VOCAL_URL if mode in ("song","rap","vocals") and VOCAL_URL else BEAT_URL if mode=="beat" and BEAT_URL else MUSICGEN_URL
-    name=await call_engine(url,req.model_dump(),"music",".wav",MUSIC_SPACE_URL,MUSIC_SPACE_API,MUSIC_SPACE_ARGS)
+    name=await call_music_engine_with_fallback(req.model_dump(),"music",".wav")
     item=save_project(name,mode,req)
     return {"ok":True,"file":item["url"],"project":item}
 
@@ -273,7 +310,7 @@ async def music_video(req:GenerateRequest):
     video_name=await call_engine(VIDEO_URL,req.model_dump(),"video",".mp4",VIDEO_SPACE_URL,VIDEO_SPACE_API,VIDEO_SPACE_ARGS)
     audio_payload=req.model_dump()
     audio_payload["mode"]="song"
-    audio_name=await call_engine(VOCAL_URL or MUSICGEN_URL,audio_payload,"music",".wav",MUSIC_SPACE_URL,MUSIC_SPACE_API,MUSIC_SPACE_ARGS)
+    audio_name=await call_music_engine_with_fallback(audio_payload,"music",".wav")
     final_name=uuid.uuid4().hex+".mp4"
     final_path=OUT/final_name
     if shutil.which("ffmpeg"):
