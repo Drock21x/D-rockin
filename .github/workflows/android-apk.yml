@@ -31,6 +31,8 @@ jobs:
         run: npm install
 
       - name: Build web app
+        env:
+          VITE_API_BASE_URL: https://d-rockin-rollin.onrender.com
         run: npm run build
 
       - name: Add Android platform
