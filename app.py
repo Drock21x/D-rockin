@@ -19,6 +19,7 @@ LIBRARY=OUT/"library.json"
 HF_TOKEN=os.getenv("HF_TOKEN","")
 STABILITY_API_KEY=os.getenv("STABILITY_API_KEY","").strip()
 ELEVENLABS_API_KEY=os.getenv("ELEVENLABS_API_KEY","").strip()
+FREE_AI_API_KEY=os.getenv("FREE_AI_API_KEY","").strip()
 ELEVENLABS_MUSIC_MODEL=os.getenv("ELEVENLABS_MUSIC_MODEL","music_v2_5").strip()
 STABILITY_AUDIO_MODEL=os.getenv("STABILITY_AUDIO_MODEL","stable-audio-2.5").strip()
 MUSIC_SPACE_URL=os.getenv("MUSIC_SPACE_URL","").strip()
@@ -286,8 +287,92 @@ async def call_elevenlabs_music(payload,label="music",default_ext=".mp3"):
         raise HTTPException(502,detail=f"Could not reach ElevenLabs Music ({exc.__class__.__name__}).")
 
 
+async def call_free_ai_music(payload,label="music",default_ext=".mp3"):
+    """Generate music via Free.ai. The API key remains server-side."""
+    if not FREE_AI_API_KEY:
+        raise HTTPException(503,detail="FREE_AI_API_KEY is not configured on the server.")
+    prompt=str(payload.get("prompt","")).strip()
+    lyrics=str(payload.get("lyrics","") or "").strip()
+    instrumental=str(payload.get("mode","song")).lower() in ("instrumental","instrumental_only")
+    if instrumental:
+        prompt += "\\n\\nCreate an instrumental track with no vocals."
+    else:
+        prompt += "\\n\\nCreate a complete song with clearly audible sung vocals."
+        if lyrics:
+            prompt += "\\nUse these lyrics as the vocal content: " + lyrics
+        else:
+            prompt += " Write original lyrics and sing them."
+    headers={"Authorization":f"Bearer {FREE_AI_API_KEY}","Content-Type":"application/json","Accept":"application/json"}
+    body={"prompt":prompt[:10000],"duration":max(5,min(30,int(payload.get("duration",30))))}
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(900,connect=20),follow_redirects=True) as client:
+            response=await client.post("https://api.free.ai/v1/music/generate/",headers=headers,json=body)
+            if response.status_code in (401,403):
+                raise HTTPException(503,detail="Free.ai rejected the configured API key. Check FREE_AI_API_KEY.")
+            if response.status_code == 402:
+                raise HTTPException(402,detail="Free.ai token balance is exhausted. Wait for the free daily allowance to reset; the app will not purchase tokens.")
+            if response.status_code == 429:
+                raise HTTPException(429,detail="Free.ai request limit reached. Please wait and retry.")
+            if response.status_code == 503:
+                raise HTTPException(503,detail="Free.ai music engine is temporarily busy. Try again later.")
+            response.raise_for_status()
+            try:
+                data=response.json()
+            except ValueError:
+                data={}
+            def find_value(obj,keys):
+                if isinstance(obj,dict):
+                    for key in keys:
+                        value=obj.get(key)
+                        if isinstance(value,str) and value.strip(): return value
+                    for value in obj.values():
+                        found=find_value(value,keys)
+                        if found: return found
+                elif isinstance(obj,list):
+                    for value in obj:
+                        found=find_value(value,keys)
+                        if found: return found
+                return None
+            media_url=find_value(data,("output_url","audio_url","music_url","download_url","url"))
+            job_id=find_value(data,("job_id","task_id","id"))
+            if not media_url and job_id:
+                for _ in range(120):
+                    await asyncio.sleep(3)
+                    status=await client.get(f"https://api.free.ai/v1/status/{job_id}/",headers=headers)
+                    status.raise_for_status()
+                    try: status_data=status.json()
+                    except ValueError: status_data={}
+                    media_url=find_value(status_data,("output_url","audio_url","music_url","download_url","url"))
+                    state=str(find_value(status_data,("status","state")) or "").lower()
+                    if media_url or state in ("completed","complete","succeeded","success","done"): break
+                    if state in ("failed","error","cancelled"):
+                        raise HTTPException(502,detail="Free.ai music generation job failed.")
+            if not media_url:
+                raise HTTPException(502,detail="Free.ai returned no playable audio URL.")
+            if media_url.startswith("/"): media_url="https://api.free.ai"+media_url
+            if not media_url.startswith(("https://","http://")):
+                raise HTTPException(502,detail="Free.ai returned an invalid audio URL.")
+            audio=await client.get(media_url)
+            audio.raise_for_status()
+            if not audio.content: raise HTTPException(502,detail="Free.ai returned an empty audio file.")
+            ext=".wav" if "wav" in audio.headers.get("content-type","").lower() else ".mp3"
+            name=uuid.uuid4().hex+ext
+            (OUT/name).write_bytes(audio.content)
+            return name
+    except HTTPException:
+        raise
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502,detail=f"Free.ai music request/download failed (HTTP {exc.response.status_code}).")
+    except httpx.HTTPError as exc:
+        raise HTTPException(502,detail=f"Could not reach Free.ai music ({exc.__class__.__name__}).")
+
+
 async def call_music_engine_with_fallback(payload,label="music",default_ext=".mp3"):
-    # Music generation now uses Stability AI, not Hugging Face Spaces.
+    # Prefer Free.ai when its free daily-token API key is configured.
+    if FREE_AI_API_KEY:
+        return await call_free_ai_music(payload,label,default_ext)
+    if ELEVENLABS_API_KEY:
+        return await call_elevenlabs_music(payload,label,default_ext)
     if STABILITY_API_KEY:
         return await call_stability_music(payload,label,default_ext)
     if MUSICGEN_URL:
@@ -354,16 +439,16 @@ async def any_space_reachable(primary,fallbacks):
 @app.get("/api/engines")
 async def engines():
     # Report AI generation availability from configured model endpoints.
-    music_configured=bool(ELEVENLABS_API_KEY or STABILITY_API_KEY or MUSICGEN_URL)
+    music_configured=bool(FREE_AI_API_KEY or ELEVENLABS_API_KEY or STABILITY_API_KEY or MUSICGEN_URL)
     video_configured=bool(VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES or VIDEO_URL)
     music_live=music_configured
     video_live=await any_space_reachable(VIDEO_SPACE_URL,VIDEO_FALLBACK_SPACES) if VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES else bool(VIDEO_URL)
     return {"music":music_live,"music_configured":music_configured,
-            "vocals":bool(ELEVENLABS_API_KEY or VOCAL_URL),
+            "vocals":bool(FREE_AI_API_KEY or ELEVENLABS_API_KEY or VOCAL_URL),
             "video":video_live,"video_configured":video_configured,
             "beat":bool(music_live or BEAT_URL or MUSICGEN_URL),
             "music_video":bool(music_live and video_live),
-            "music_provider":"Eleven Music · vocals + instrumentals" if ELEVENLABS_API_KEY else "Stability AI · instrumentals" if STABILITY_API_KEY else "Music API key required" if not MUSICGEN_URL else "Custom AI music endpoint",
+            "music_provider":"Free.ai · AI vocals + instrumentals" if FREE_AI_API_KEY else "Eleven Music · vocals + instrumentals" if ELEVENLABS_API_KEY else "Stability AI · instrumentals" if STABILITY_API_KEY else "Music API key required" if not MUSICGEN_URL else "Custom AI music endpoint",
             "video_provider":"Omni Video Factory · Hugging Face Space" if video_live and (VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES) else "Custom HTTP" if video_live else "Configured but unavailable" if video_configured else "Not configured"}
 
 @app.post("/api/music")
@@ -371,7 +456,7 @@ async def music(req:GenerateRequest):
     # Generate original audio through the configured AI music model.
     # Catalog search remains a separate, explicitly labeled fallback endpoint.
     name=await call_music_engine_with_fallback(req.model_dump(),"music",".wav")
-    item=save_project(name,"music",req,{"provider":"Eleven Music" if ELEVENLABS_API_KEY else "Stability AI" if STABILITY_API_KEY else MUSICGEN_URL or "configured AI music engine"})
+    item=save_project(name,"music",req,{"provider":"Free.ai" if FREE_AI_API_KEY else "Eleven Music" if ELEVENLABS_API_KEY else "Stability AI" if STABILITY_API_KEY else MUSICGEN_URL or "configured AI music engine"})
     return {"ok":True,"file":item["url"],"provider":"AI music generation","project":item}
 
 @app.post("/api/music-library")
