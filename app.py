@@ -24,6 +24,7 @@ MUSIC_SPACE_ARGS=os.getenv("MUSIC_SPACE_ARGS_JSON",'["$prompt"]')
 VIDEO_SPACE_ARGS=os.getenv("VIDEO_SPACE_ARGS_JSON",'[null,null,"$scene_prompt","$duration","Image-to-Video",true,42,true,512,768,null]')
 VIDEO_SCENE_SECONDS=int(os.getenv("VIDEO_SCENE_SECONDS","20"))
 VIDEO_90_SCENES=5
+VIDEO_FALLBACK_SPACES=[x.strip() for x in os.getenv("VIDEO_FALLBACK_SPACES","").split(",") if x.strip()]
 
 # Optional custom HTTP inference endpoints (JSON in, raw media bytes out).
 MUSICGEN_URL=os.getenv("MUSICGEN_URL","").rstrip("/")
@@ -145,7 +146,11 @@ def call_gradio_space(space_url,api_name,args_json,payload,label,default_ext):
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(502,detail=f'{label} cloud Space failed: {str(exc)[:240]}')
+        message=str(exc)
+        lowered=message.lower()
+        if any(term in lowered for term in ("exceeded your zerogpu runs limit","quota exceeded","daily limit","usage limit","rate limit","too many requests","http 429","status code: 429")):
+            raise HTTPException(429,detail=f'{label} provider usage limit reached. The app will not switch providers to bypass a usage quota. Please wait for the provider quota to reset or use an independently authorized provider.')
+        raise HTTPException(502,detail=f'{label} cloud Space failed: {message[:240]}')
 
 async def call_engine(url,payload,label,default_ext,space_url="",api_name="/predict",args_json='["$prompt"]'):
     if space_url:
@@ -167,6 +172,33 @@ async def call_engine(url,payload,label,default_ext,space_url="",api_name="/pred
         raise
     except httpx.HTTPError as exc:
         raise HTTPException(502,detail=f"Could not reach {label} engine ({exc.__class__.__name__}).")
+
+
+async def call_video_engine_with_fallback(payload,label="video",default_ext=".mp4"):
+    # Fail over only for outages/runtime errors. Never hop providers to evade a quota.
+    providers=[]
+    if VIDEO_SPACE_URL:
+        providers.append(("space",VIDEO_SPACE_URL,VIDEO_SPACE_API,VIDEO_SPACE_ARGS))
+    for space in VIDEO_FALLBACK_SPACES:
+        if space and space != VIDEO_SPACE_URL:
+            providers.append(("space",space,"auto",'["$scene_prompt"]'))
+    if VIDEO_URL:
+        providers.append(("http",VIDEO_URL,"",""))
+    if not providers:
+        raise HTTPException(503,detail="No video provider is configured.")
+    failures=[]
+    for kind,url,api,args in providers:
+        try:
+            if kind=="space":
+                return await call_engine("",payload,label,default_ext,url,api,args)
+            return await call_engine(url,payload,label,default_ext)
+        except HTTPException as exc:
+            if exc.status_code == 429:
+                raise
+            failures.append(f"{url}: {exc.detail}")
+            if exc.status_code not in (502,503,504):
+                raise
+    raise HTTPException(503,detail="All configured video providers are temporarily unavailable. "+ " | ".join(failures)[:500])
 
 @app.get("/api/health")
 async def health():
@@ -192,7 +224,7 @@ async def music(req:GenerateRequest):
 @app.post("/api/video")
 async def video(req:GenerateRequest):
     if req.duration != 90:
-        name=await call_engine(VIDEO_URL,req.model_dump(),'video','.mp4',VIDEO_SPACE_URL,VIDEO_SPACE_API,VIDEO_SPACE_ARGS)
+        name=await call_video_engine_with_fallback(req.model_dump(),"video",".mp4")
         item=save_project(name,'video',req)
         return {'ok':True,'file':item['url'],'project':item}
 
