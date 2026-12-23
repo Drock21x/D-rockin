@@ -17,7 +17,9 @@ LIBRARY=OUT/"library.json"
 
 # Optional public/private Hugging Face Gradio Spaces. Keep tokens on the server.
 HF_TOKEN=os.getenv("HF_TOKEN","")
-MUSIC_SPACE_URL=os.getenv("MUSIC_SPACE_URL","ACE-Music/Ace-Step-v1.5").strip()
+STABILITY_API_KEY=os.getenv("STABILITY_API_KEY","").strip()
+STABILITY_AUDIO_MODEL=os.getenv("STABILITY_AUDIO_MODEL","stable-audio-2.5").strip()
+MUSIC_SPACE_URL=os.getenv("MUSIC_SPACE_URL","").strip()
 VIDEO_SPACE_URL=os.getenv("VIDEO_SPACE_URL","FrameAI4687/Omni-Video-Factory").strip()
 MUSIC_SPACE_API=os.getenv("MUSIC_SPACE_API","auto")
 VIDEO_SPACE_API=os.getenv("VIDEO_SPACE_API","auto")
@@ -194,30 +196,64 @@ async def call_engine(url,payload,label,default_ext,space_url="",api_name="/pred
         raise HTTPException(502,detail=f"Could not reach {label} engine ({exc.__class__.__name__}).")
 
 
-async def call_music_engine_with_fallback(payload,label="music",default_ext=".wav"):
-    providers=[]
-    if MUSIC_SPACE_URL:
-        providers.append(("space",MUSIC_SPACE_URL,MUSIC_SPACE_API,MUSIC_SPACE_ARGS))
-    for space in MUSIC_FALLBACK_SPACES:
-        if space and space != MUSIC_SPACE_URL:
-            providers.append(("space",space,"auto",'["$prompt"]'))
+async def call_stability_music(payload, label="music", default_ext=".mp3"):
+    """Generate original instrumental music with Stability AI; API key stays server-side."""
+    if not STABILITY_API_KEY:
+        raise HTTPException(503,detail="Stability AI is selected, but STABILITY_API_KEY is not configured on the server.")
+    headers={"Authorization":f"Bearer {STABILITY_API_KEY}","Accept":"audio/*"}
+    data={
+        "prompt":str(payload.get("prompt",""))[:10000],
+        "model":STABILITY_AUDIO_MODEL,
+        "duration":str(max(5,min(30,int(payload.get("duration",30))))),
+        "output_format":"mp3",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(900,connect=20),follow_redirects=True) as client:
+            response=await client.post("https://api.stability.ai/v2beta/audio/stable-audio-2/text-to-audio",headers=headers,data=data)
+            if response.status_code == 202:
+                try: generation_id=response.json().get("id")
+                except ValueError: generation_id=None
+                if not generation_id:
+                    raise HTTPException(502,detail="Stability AI did not return a generation ID.")
+                for _ in range(60):
+                    await asyncio.sleep(5)
+                    result=await client.get(f"https://api.stability.ai/v2beta/audio/results/{generation_id}",headers=headers)
+                    if result.status_code == 202:
+                        continue
+                    if result.status_code == 200 and result.content:
+                        response=result
+                        break
+                    raise HTTPException(502,detail=f"Stability AI result retrieval failed (HTTP {result.status_code}).")
+                else:
+                    raise HTTPException(504,detail="Stability AI generation timed out while processing.")
+            if response.status_code >= 400:
+                detail=response.text[:300]
+                if response.status_code == 401:
+                    raise HTTPException(503,detail="Stability AI rejected the server API key. Check STABILITY_API_KEY.")
+                if response.status_code == 402:
+                    raise HTTPException(402,detail="Stability AI account has no generation credits remaining.")
+                if response.status_code == 429:
+                    raise HTTPException(429,detail="Stability AI rate limit reached. Please wait and retry.")
+                raise HTTPException(502,detail=f"Stability AI returned HTTP {response.status_code}: {detail}")
+            if not response.content:
+                raise HTTPException(502,detail="Stability AI returned an empty audio file.")
+            ext=".mp3" if "mpeg" in response.headers.get("content-type","").lower() else ".wav"
+            name=uuid.uuid4().hex+ext
+            (OUT/name).write_bytes(response.content)
+            return name
+    except HTTPException:
+        raise
+    except httpx.HTTPError as exc:
+        raise HTTPException(502,detail=f"Could not reach Stability AI ({exc.__class__.__name__}).")
+
+
+async def call_music_engine_with_fallback(payload,label="music",default_ext=".mp3"):
+    # Music generation now uses Stability AI, not Hugging Face Spaces.
+    if STABILITY_API_KEY:
+        return await call_stability_music(payload,label,default_ext)
     if MUSICGEN_URL:
-        providers.append(("http",MUSICGEN_URL,"",""))
-    if not providers:
-        raise HTTPException(503,detail="No music provider is configured.")
-    failures=[]
-    for kind,url,api,args in providers:
-        try:
-            if kind=="space":
-                return await call_engine("",payload,label,default_ext,url,api,args)
-            return await call_engine(url,payload,label,default_ext)
-        except HTTPException as exc:
-            if exc.status_code == 429:
-                raise
-            failures.append(f"{url}: {exc.detail}")
-            if exc.status_code not in (502,503,504):
-                raise
-    raise HTTPException(503,detail="All configured music providers are temporarily unavailable. "+" | ".join(failures)[:500])
+        return await call_engine(MUSICGEN_URL,payload,label,default_ext)
+    raise HTTPException(503,detail="No music-generation provider is ready. Add STABILITY_API_KEY in Render Environment to enable Stability AI music generation. This provider creates instrumental music, not sung vocals.")
 
 
 async def call_video_engine_with_fallback(payload,label="video",default_ext=".mp4"):
@@ -279,7 +315,7 @@ async def any_space_reachable(primary,fallbacks):
 @app.get("/api/engines")
 async def engines():
     # Report AI generation availability from configured model endpoints.
-    music_configured=bool(MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES or MUSICGEN_URL)
+    music_configured=bool(STABILITY_API_KEY or MUSICGEN_URL)
     video_configured=bool(VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES or VIDEO_URL)
     music_live=music_configured
     video_live=await any_space_reachable(VIDEO_SPACE_URL,VIDEO_FALLBACK_SPACES) if VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES else bool(VIDEO_URL)
@@ -288,7 +324,7 @@ async def engines():
             "video":video_live,"video_configured":video_configured,
             "beat":bool(music_live or BEAT_URL or MUSICGEN_URL),
             "music_video":bool(music_live and video_live),
-            "music_provider":("AI music model · "+MUSIC_SPACE_URL) if MUSIC_SPACE_URL and music_live else "AI music model configured" if music_live else "Not configured",
+            "music_provider":"Stability AI · Stable Audio" if STABILITY_API_KEY and music_live else "Stability AI key required" if not MUSICGEN_URL else "Custom AI music endpoint",
             "video_provider":"Omni Video Factory · Hugging Face Space" if video_live and (VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES) else "Custom HTTP" if video_live else "Configured but unavailable" if video_configured else "Not configured"}
 
 @app.post("/api/music")
