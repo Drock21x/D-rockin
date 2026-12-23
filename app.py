@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Optional
 import httpx
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -34,6 +35,10 @@ VIDEO_URL=os.getenv("VIDEO_URL","").rstrip("/")
 BEAT_URL=os.getenv("BEAT_URL","").rstrip("/")
 
 app=FastAPI(title="D-rockin&rollin",version="1.1.0")
+
+# Permit the GitHub Pages frontend (and any explicitly configured frontend URL) to call this API.
+allowed_origins=[x.strip() for x in os.getenv("CORS_ALLOW_ORIGINS","https://drock21x.github.io").split(",") if x.strip()]
+app.add_middleware(CORSMiddleware,allow_origins=allowed_origins,allow_credentials=False,allow_methods=["GET","POST","DELETE","OPTIONS"],allow_headers=["Content-Type","Authorization"])
 
 class GenerateRequest(BaseModel):
     prompt:str=Field(min_length=1,max_length=3000)
