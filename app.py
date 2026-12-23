@@ -277,7 +277,7 @@ async def engines():
     music_live=await any_space_reachable(MUSIC_SPACE_URL,MUSIC_FALLBACK_SPACES) if MUSIC_SPACE_URL or MUSIC_FALLBACK_SPACES else bool(MUSICGEN_URL or VOCAL_URL)
     video_live=await any_space_reachable(VIDEO_SPACE_URL,VIDEO_FALLBACK_SPACES) if VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES else bool(VIDEO_URL)
     return {"music":music_live,"music_configured":music_configured,
-            "vocals":bool(VOCAL_URL or music_live),
+            "vocals":bool(VOCAL_URL),
             "video":video_live,"video_configured":video_configured,
             "beat":bool(music_live or BEAT_URL or MUSICGEN_URL),
             "music_video":bool(music_live and video_live),
