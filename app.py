@@ -165,7 +165,7 @@ def call_gradio_space(space_url,api_name,args_json,payload,label,default_ext):
         message=str(exc)
         lowered=message.lower()
         if any(term in lowered for term in ("exceeded your zerogpu runs limit","exceeded your zerogpu quota","zerogpu quota","quota exceeded","daily limit","usage limit","rate limit","too many requests","http 429","status code: 429")):
-            raise HTTPException(429,detail=f'{label} provider usage limit reached. The app will not switch providers to bypass a usage quota. Please wait for the provider quota to reset or use an independently authorized provider.')
+            raise HTTPException(429,detail=f'{label} provider usage limit reached: {message[:240]}. The app will not switch providers to bypass a usage quota. Please wait for the provider quota to reset.')
         raise HTTPException(502,detail=f'{label} cloud Space failed: {message[:240]}')
 
 async def call_engine(url,payload,label,default_ext,space_url="",api_name="/predict",args_json='["$prompt"]'):
