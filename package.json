@@ -1,22 +1,9 @@
 {
-  "name": "d-rockin-rollin",
-  "version": "1.0.0",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "dev": "concurrently \"vite\" \"node server/index.js\"",
-    "build": "vite build",
-    "start": "node server/index.js"
-  },
-  "dependencies": {
-    "express": "^4.21.2",
-    "lucide-react": "^0.468.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
-  },
-  "devDependencies": {
-    "@vitejs/plugin-react": "^4.3.4",
-    "concurrently": "^9.1.2",
-    "vite": "^6.0.7"
-  }
+  "name":"d-rockin-rollin",
+  "version":"1.0.0",
+  "private":true,
+  "type":"module",
+  "scripts":{"dev":"vite --host 0.0.0.0","build":"vite build","start":"uvicorn app:app --host 0.0.0.0 --port 8000"},
+  "dependencies":{"lucide-react":"^0.468.0","react":"^18.3.1","react-dom":"^18.3.1"},
+  "devDependencies":{"@vitejs/plugin-react":"^4.3.4","vite":"^6.0.7"}
 }
