@@ -195,7 +195,7 @@ async def video(req:GenerateRequest):
     final_name=uuid.uuid4().hex+"_90sec.mp4"
     final_path=OUT/final_name
     try:
-        list_file.write_text("".join(f"file '{p.as_posix()}'\\n" for p in clips),encoding="utf-8")
+        list_file.write_text("".join(f"file '{p.as_posix()}'\n" for p in clips),encoding="utf-8")
         subprocess.run(
             ["ffmpeg","-y","-f","concat","-safe","0","-i",str(list_file),
              "-t","90","-c:v","libx264","-preset","veryfast","-crf","23",
