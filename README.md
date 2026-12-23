@@ -19,6 +19,8 @@ Installable music-and-video studio with a FastAPI backend and React interface.
 
 ## Free cloud AI connection
 
+The default music adapter points to the public `facebook/MusicGen` Space and discovers its current Gradio endpoint and input schema at runtime. The video adapter defaults to `FrameAI4687/Omni-Video-Factory` and also discovers its endpoint. Public demos can be busy, paused, or change their API; a configured connection is not a guarantee that a generation will complete. The app reports provider failures rather than pretending media was created.
+
 The backend can call public or private Hugging Face Gradio Spaces through `gradio_client`. Public community Spaces may be free to use, but their GPU queue, daily quota, availability, and model-specific restrictions are controlled by each Space. This is not unlimited or guaranteed free compute. Hugging Face Inference Providers are a separate paid/credit-based API and are not assumed to be free.
 
 1. Find a community Gradio Space whose author explicitly allows public use for music or video generation.
@@ -32,12 +34,13 @@ Supported placeholders: `$prompt`, `$style`, `$duration`, `$lyrics`, `$title`, `
 
 Example server environment:
 ```env
-MUSIC_SPACE_URL=https://your-music-space.hf.space
-MUSIC_SPACE_API=/generate
+MUSIC_SPACE_URL=facebook/MusicGen
+MUSIC_SPACE_API=auto
 MUSIC_SPACE_ARGS_JSON=["$prompt"]
-VIDEO_SPACE_URL=https://your-video-space.hf.space
-VIDEO_SPACE_API=/generate
+VIDEO_SPACE_URL=FrameAI4687/Omni-Video-Factory
+VIDEO_SPACE_API=auto
 VIDEO_SPACE_ARGS_JSON=["$prompt"]
+MUSIC_FALLBACK_SPACES=
 HF_TOKEN=
 ```
 Replace the example URLs and endpoint names with actual Spaces you are permitted to use. Do not guess endpoint names.
@@ -72,9 +75,7 @@ Add authentication, quotas, rate limits, upload limits and HTTPS before exposing
 
 ## 90-second video mode
 
-The Video Lab includes a 90-second option. The backend generates nine 10-second scenes
-sequentially, then uses FFmpeg to join them into one MP4. Each scene prompt adds a
-different shot direction while asking the model to keep the same visual style and subjects.
+The Video Lab includes a 90-second option. The backend requests five 20-second segments sequentially, then uses FFmpeg to join and trim them into one MP4. Each segment prompt adds a different shot direction while asking the model to keep the same visual style and subjects.
 
 To enable it, configure `VIDEO_SPACE_URL`, `VIDEO_SPACE_API`, and
 `VIDEO_SPACE_ARGS_JSON` for a **running** Gradio video Space whose API returns a
@@ -84,9 +85,12 @@ is passed as `$duration`. The API argument order must match that Space's
 
 Free ZeroGPU usage is limited and queued. Nine scenes may exceed a free account's
 daily GPU allowance, so a 90-second export is not guaranteed to finish in one day.
-The feature is implemented, but it is not live-connected until a working provider
-and its exact API arguments are configured and tested.
+The integration is configured to discover the current provider API at runtime, but successful generation still depends on the Space being online and accepting requests. It must be smoke-tested from the running app.
 
+
+## Provider failover
+
+Music and video can each use an optional comma-separated list of alternate public Spaces (`MUSIC_FALLBACK_SPACES` and `VIDEO_FALLBACK_SPACES`). Failover is attempted only for provider outages/runtime errors. A quota response stops the request; the app does not rotate providers to bypass usage limits.
 
 ## Video provider failover
 
