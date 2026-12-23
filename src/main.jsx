@@ -22,7 +22,7 @@ function App() {
     try {
       const r=await fetch(tab==='music'?'/api/music':'/api/video',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt,style:'',duration:tab==='music'?12:videoDuration,lyrics:'',title:'',mode:'song'})});
       const d=await r.json();
-      if(!r.ok) throw new Error(d.error||'Generation could not start');
+      if(!r.ok) throw new Error(d.detail||d.error||'Generation could not start');
       setResult(d);
       setHistory(h=>[{type:tab,prompt,id:d.project?.id||'saved',date:new Date().toLocaleString()},...h]);
       setStatus('Creation saved to your projects');
