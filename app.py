@@ -170,6 +170,10 @@ async def call_engine(url,payload,label,default_ext,space_url="",api_name="/pred
             return name
     except HTTPException:
         raise
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 429:
+            raise HTTPException(429,detail=f"{label} provider usage limit reached. The app will not switch providers to bypass a usage quota. Please wait for the quota to reset.")
+        raise HTTPException(502,detail=f"{label} provider returned HTTP {exc.response.status_code}.")
     except httpx.HTTPError as exc:
         raise HTTPException(502,detail=f"Could not reach {label} engine ({exc.__class__.__name__}).")
 
@@ -230,7 +234,7 @@ async def video(req:GenerateRequest):
 
     if not shutil.which('ffmpeg'):
         raise HTTPException(503,detail='90-second assembly requires FFmpeg on the app server.')
-    if not (VIDEO_SPACE_URL or VIDEO_URL):
+    if not (VIDEO_SPACE_URL or VIDEO_FALLBACK_SPACES or VIDEO_URL):
         raise HTTPException(503,detail='90-second video AI is not configured. Add a running video Space in the server environment.')
 
     # Omni Video Factory supports up to four scenes at five seconds each per run.
@@ -248,7 +252,7 @@ async def video(req:GenerateRequest):
                       'Maintain consistent subject identity, setting, lighting, color palette, and cinematic style. This segment should feel like the next part of one film.')
         payload=req.model_dump()
         payload.update({'duration':VIDEO_SCENE_SECONDS,'scene_prompt':scene_prompt,'prompt':scene_prompt,'mode':'Text to Video'})
-        clip=await call_engine(VIDEO_URL,payload,f'video segment {index}','.mp4',VIDEO_SPACE_URL,VIDEO_SPACE_API,VIDEO_SPACE_ARGS)
+        clip=await call_video_engine_with_fallback(payload,f'video segment {index}','.mp4')
         clips.append(OUT/clip)
 
     list_file=OUT/(uuid.uuid4().hex+'_concat.txt')
