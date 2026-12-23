@@ -1,4 +1,4 @@
-import json, os, shutil, subprocess, uuid
+import asyncio, json, os, shutil, subprocess, uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -13,11 +13,23 @@ STATIC=ROOT/"static"
 OUT=ROOT/"outputs"
 OUT.mkdir(exist_ok=True)
 LIBRARY=OUT/"library.json"
+
+# Optional public/private Hugging Face Gradio Spaces. Keep tokens on the server.
+HF_TOKEN=os.getenv("HF_TOKEN","")
+MUSIC_SPACE_URL=os.getenv("MUSIC_SPACE_URL","").strip()
+VIDEO_SPACE_URL=os.getenv("VIDEO_SPACE_URL","").strip()
+MUSIC_SPACE_API=os.getenv("MUSIC_SPACE_API","/predict")
+VIDEO_SPACE_API=os.getenv("VIDEO_SPACE_API","/predict")
+MUSIC_SPACE_ARGS=os.getenv("MUSIC_SPACE_ARGS_JSON",'["$prompt"]')
+VIDEO_SPACE_ARGS=os.getenv("VIDEO_SPACE_ARGS_JSON",'["$prompt"]')
+
+# Optional custom HTTP inference endpoints (JSON in, raw media bytes out).
 MUSICGEN_URL=os.getenv("MUSICGEN_URL","").rstrip("/")
 VOCAL_URL=os.getenv("VOCAL_URL","").rstrip("/")
 VIDEO_URL=os.getenv("VIDEO_URL","").rstrip("/")
 BEAT_URL=os.getenv("BEAT_URL","").rstrip("/")
-app=FastAPI(title="D-rockin&rollin",version="1.0.0")
+
+app=FastAPI(title="D-rockin&rollin",version="1.1.0")
 
 class GenerateRequest(BaseModel):
     prompt:str=Field(min_length=1,max_length=3000)
@@ -44,9 +56,62 @@ def save_project(filename,kind,req,extra=None):
     LIBRARY.write_text(json.dumps(projects[:200],indent=2),encoding="utf-8")
     return item
 
-async def call_engine(url,payload,label,default_ext):
+def find_output_path(value):
+    """Find a downloaded media file in common Gradio Client return shapes."""
+    if isinstance(value,str):
+        p=Path(value)
+        if p.is_file():
+            return p
+    elif isinstance(value,dict):
+        for key in ("path","name","video","audio"):
+            if key in value:
+                found=find_output_path(value[key])
+                if found: return found
+        for item in value.values():
+            found=find_output_path(item)
+            if found: return found
+    elif isinstance(value,(list,tuple)):
+        for item in value:
+            found=find_output_path(item)
+            if found: return found
+    else:
+        path=getattr(value,"path",None)
+        if path:
+            return find_output_path(path)
+    return None
+
+def call_gradio_space(space_url,api_name,args_json,payload,label,default_ext):
+    try:
+        from gradio_client import Client
+    except ImportError:
+        raise HTTPException(503,detail="Install gradio_client to use cloud Spaces (see requirements.txt).")
+    try:
+        templates=json.loads(args_json)
+        if not isinstance(templates,list):
+            raise ValueError("Space arguments must be a JSON array.")
+        values={"$prompt":payload.get("prompt",""),"$style":payload.get("style",""),
+                "$duration":payload.get("duration",12),"$lyrics":payload.get("lyrics",""),
+                "$title":payload.get("title",""),"$mode":payload.get("mode","song")}
+        args=[values.get(v,v) if isinstance(v,str) else v for v in templates]
+        client=Client(space_url,hf_token=HF_TOKEN or None,verbose=False)
+        result=client.predict(*args,api_name=api_name)
+        source=find_output_path(result)
+        if source is None:
+            raise ValueError("The Space did not return a downloadable media file. Check its API output and configure the matching API endpoint.")
+        ext=source.suffix or default_ext
+        name=uuid.uuid4().hex+ext
+        shutil.copyfile(source,OUT/name)
+        return name
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502,detail=f"{label} cloud Space failed: {str(exc)[:240]}")
+
+async def call_engine(url,payload,label,default_ext,space_url="",api_name="/predict",args_json='["$prompt"]'):
+    if space_url:
+        return await asyncio.to_thread(call_gradio_space,space_url,api_name,args_json,payload,label,default_ext)
     if not url:
-        raise HTTPException(503,detail=f"{label} AI engine is not configured on the server. See README.md.")
+        raise HTTPException(503,detail=f"{label} AI engine is not configured. Add a cloud Space URL or compatible HTTP endpoint in the server environment.")
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(900,connect=15)) as client:
             response=await client.post(url,json=payload)
@@ -69,30 +134,33 @@ async def health():
 
 @app.get("/api/engines")
 async def engines():
-    return {"music":bool(MUSICGEN_URL or VOCAL_URL),"vocals":bool(VOCAL_URL),
-            "video":bool(VIDEO_URL),"beat":bool(BEAT_URL or MUSICGEN_URL),
-            "music_video":bool(VIDEO_URL and (VOCAL_URL or MUSICGEN_URL))}
+    return {"music":bool(MUSIC_SPACE_URL or MUSICGEN_URL or VOCAL_URL),
+            "vocals":bool(VOCAL_URL or MUSIC_SPACE_URL),
+            "video":bool(VIDEO_SPACE_URL or VIDEO_URL),
+            "beat":bool(MUSIC_SPACE_URL or BEAT_URL or MUSICGEN_URL),
+            "music_video":bool((VIDEO_SPACE_URL or VIDEO_URL) and (MUSIC_SPACE_URL or VOCAL_URL or MUSICGEN_URL)),
+            "provider":"Hugging Face Spaces" if MUSIC_SPACE_URL or VIDEO_SPACE_URL else "Custom HTTP" if any((MUSICGEN_URL,VOCAL_URL,VIDEO_URL,BEAT_URL)) else "Not configured"}
 
 @app.post("/api/music")
 async def music(req:GenerateRequest):
     mode=(req.mode or "song").lower()
     url=VOCAL_URL if mode in ("song","rap","vocals") and VOCAL_URL else BEAT_URL if mode=="beat" and BEAT_URL else MUSICGEN_URL
-    name=await call_engine(url,req.model_dump(),"music",".wav")
+    name=await call_engine(url,req.model_dump(),"music",".wav",MUSIC_SPACE_URL,MUSIC_SPACE_API,MUSIC_SPACE_ARGS)
     item=save_project(name,mode,req)
     return {"ok":True,"file":item["url"],"project":item}
 
 @app.post("/api/video")
 async def video(req:GenerateRequest):
-    name=await call_engine(VIDEO_URL,req.model_dump(),"video",".mp4")
+    name=await call_engine(VIDEO_URL,req.model_dump(),"video",".mp4",VIDEO_SPACE_URL,VIDEO_SPACE_API,VIDEO_SPACE_ARGS)
     item=save_project(name,"video",req)
     return {"ok":True,"file":item["url"],"project":item}
 
 @app.post("/api/music-video")
 async def music_video(req:GenerateRequest):
-    video_name=await call_engine(VIDEO_URL,req.model_dump(),"video",".mp4")
+    video_name=await call_engine(VIDEO_URL,req.model_dump(),"video",".mp4",VIDEO_SPACE_URL,VIDEO_SPACE_API,VIDEO_SPACE_ARGS)
     audio_payload=req.model_dump()
     audio_payload["mode"]="song"
-    audio_name=await call_engine(VOCAL_URL or MUSICGEN_URL,audio_payload,"music",".wav")
+    audio_name=await call_engine(VOCAL_URL or MUSICGEN_URL,audio_payload,"music",".wav",MUSIC_SPACE_URL,MUSIC_SPACE_API,MUSIC_SPACE_ARGS)
     final_name=uuid.uuid4().hex+".mp4"
     final_path=OUT/final_name
     if shutil.which("ffmpeg"):
