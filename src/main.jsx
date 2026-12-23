@@ -5,7 +5,7 @@ import './style.css';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 const apiUrl = (path) => `${API_BASE}${path}`;
-const mediaUrl = (path) => /^https?:\\/\\//i.test(path || '') ? path : apiUrl(path);
+const mediaUrl = (path) => (path && (path.startsWith('https://') || path.startsWith('http://'))) ? path : apiUrl(path);
 
 function App() {
   const [tab,setTab]=useState('music');
