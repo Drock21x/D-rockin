@@ -12,6 +12,7 @@ function App() {
   const [result,setResult]=useState(null);
   const [history,setHistory]=useState([]);
   const [tempo,setTempo]=useState(110);
+  const [videoDuration,setVideoDuration]=useState(90);
   const [playing,setPlaying]=useState(false);
 
   useEffect(()=>{fetch('/api/health').then(r=>r.json()).then(d=>{setHealth(d);setStatus('Studio ready')}).catch(()=>setStatus('Start the model server to enable AI generation'));fetch('/api/engines').then(r=>r.json()).then(setHealth).catch(()=>{});fetch('/api/projects').then(r=>r.json()).then(d=>setHistory((d.projects||[]).map(p=>({type:p.kind,prompt:p.prompt,id:p.id,date:p.created_at,file:p.url})))) .catch(()=>{})},[]);
@@ -19,7 +20,7 @@ function App() {
     if(!prompt.trim()) return;
     setBusy(true); setResult(null); setStatus('Sending your idea to the AI model…');
     try {
-      const r=await fetch(tab==='music'?'/api/music':'/api/video',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt,style:'',duration:12,lyrics:'',title:'',mode:'song'})});
+      const r=await fetch(tab==='music'?'/api/music':'/api/video',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt,style:'',duration:tab==='music'?12:videoDuration,lyrics:'',title:'',mode:'song'})});
       const d=await r.json();
       if(!r.ok) throw new Error(d.error||'Generation could not start');
       setResult(d);
@@ -37,6 +38,7 @@ function App() {
       <div className="panel-title"><div className="round"><WandSparkles/></div><div><h3>{tab==='music'?'AI music creator':'AI video creator'}</h3><p>{tab==='music'?'Describe the sound you want to hear.':'Describe the visuals you want to see.'}</p></div></div>
       <label>{tab==='music'?'YOUR MUSIC IDEA':'YOUR VIDEO IDEA'}</label>
       <textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={tab==='music'?'Example: An upbeat rock anthem with electric guitar, powerful drums, and an unforgettable chorus…':'Example: A cinematic night drive through a neon city, energetic cuts timed to a rock soundtrack…'}/>
+      {tab==='video'&&<div className="duration-choice"><label htmlFor="video-duration">VIDEO LENGTH</label><select id="video-duration" value={videoDuration} onChange={e=>setVideoDuration(Number(e.target.value))}><option value={12}>12 seconds · quick clip</option><option value={90}>90 seconds · full film (9 scenes)</option></select><small>90-second mode generates nine scenes and joins them into one MP4.</small></div>}
       <div className="actions"><span>Be descriptive for the best results</span><button className="generate" onClick={generate} disabled={busy||!prompt.trim()}>{busy?<LoaderCircle className="spin"/>:<Sparkles size={17}/>} Generate {tab==='music'?'music':'video'}</button></div>
       {result&&<div className="result"><b>AI job: {result.status||'submitted'}</b><p>{result.file?<a href={result.file} target='_blank' rel='noreferrer'>Open generated {tab==='music'?'audio':'video'} file</a>:'Your request was accepted.'}</p><button onClick={poll}>Refresh generation status</button></div>}
       <div className="provider"><span>MODEL CONNECTIONS</span><b className={health?.providers?.replicate?'connected':''}>{(tab==='music'?health?.music:health?.video)?'Model endpoint configured':'Model endpoint not configured'}</b></div>
