@@ -298,6 +298,44 @@ async def music(req:GenerateRequest):
     item=save_project(name,mode,req)
     return {"ok":True,"file":item["url"],"project":item}
 
+@app.post("/api/music-library")
+async def music_library(req:GenerateRequest):
+    """Find a playable, credited catalog track when AI generation is unavailable.
+    This is licensed catalog search, not custom AI generation.
+    """
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(20,connect=8),follow_redirects=True) as client:
+            response=await client.get(
+                "https://soundfreely.com/api/v1/recommend",
+                params={"brief":req.prompt,"duration":max(5,min(3600,req.duration)),"limit":5}
+            )
+            response.raise_for_status()
+            body=response.json()
+        entries=body.get("data",[]) if isinstance(body,dict) else []
+        if not entries:
+            raise HTTPException(503,detail="No matching catalog tracks are available right now.")
+        chosen=next((x for x in entries if x.get("streamUrl") or (x.get("track") or {}).get("streamUrl")),None)
+        if not chosen:
+            raise HTTPException(502,detail="The music catalog did not return a playable stream.")
+        track=chosen.get("track") or {}
+        stream=chosen.get("streamUrl") or track.get("streamUrl")
+        credit=chosen.get("credit") or track.get("credit") or ""
+        title=track.get("title") or chosen.get("title") or "SoundFreely track"
+        project={"id":uuid.uuid4().hex[:12],"title":title,"kind":"music-library",
+                 "prompt":req.prompt,"style":req.style or "","filename":None,"url":stream,
+                 "created_at":datetime.now().isoformat(timespec="seconds"),
+                 "extra":{"provider":"SoundFreely catalog","credit":credit,
+                          "note":"Licensed catalog selection; not custom AI-generated music."}}
+        projects=read_library()
+        projects.insert(0,project)
+        LIBRARY.write_text(json.dumps(projects[:200],indent=2),encoding="utf-8")
+        return {"ok":True,"file":stream,"credit":credit,"provider":"SoundFreely catalog",
+                "note":"This is an existing licensed catalog track selected to match your prompt, not a newly generated song.","project":project}
+    except HTTPException:
+        raise
+    except (httpx.HTTPError,ValueError,KeyError) as exc:
+        raise HTTPException(503,detail=f"Music catalog unavailable: {exc.__class__.__name__}.")
+
 @app.post("/api/video")
 async def video(req:GenerateRequest):
     if req.duration != 90:
