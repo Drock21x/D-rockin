@@ -71,3 +71,18 @@ Free ZeroGPU usage is limited and queued. Nine scenes may exceed a free account'
 daily GPU allowance, so a 90-second export is not guaranteed to finish in one day.
 The feature is implemented, but it is not live-connected until a working provider
 and its exact API arguments are configured and tested.
+
+
+## Video provider failover
+
+Video generation now tries the primary provider first, then any providers listed in
+`VIDEO_FALLBACK_SPACES`, and finally the custom `VIDEO_URL` endpoint. This failover
+is for temporary outages, paused Spaces, and runtime failures. Configure only
+alternate Spaces whose current Gradio API schema is compatible with the app's
+automatic parameter mapping.
+
+**Usage quotas are respected:** if a provider reports a ZeroGPU or rate limit, the
+job stops with a clear message rather than switching accounts/providers to get
+around that limit. Wait for the quota to reset, or configure a separately authorized
+provider with its own permitted quota. The app does not guarantee uninterrupted
+free generation because public GPU demos can queue, pause, or change their APIs.
