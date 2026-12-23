@@ -1,0 +1,45 @@
+name: Build and smoke test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Build frontend
+        run: npm run build
+      - name: Install backend dependencies
+        run: pip install -r requirements.txt
+      - name: Compile Python backend
+        run: python -m compileall -q app.py
+      - name: Start API and smoke test
+        run: |
+          mkdir -p outputs
+          uvicorn app:app --host 127.0.0.1 --port 8000 > /tmp/drock-api.log 2>&1 &
+          echo $! > /tmp/drock-api.pid
+          for attempt in $(seq 1 30); do
+            if curl --fail http://127.0.0.1:8000/api/health; then
+              break
+            fi
+            sleep 2
+          done
+          curl --fail http://127.0.0.1:8000/api/engines
+          curl --fail http://127.0.0.1:8000/
+          kill "$(cat /tmp/drock-api.pid)"
