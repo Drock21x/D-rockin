@@ -17,7 +17,7 @@ LIBRARY=OUT/"library.json"
 # Optional public/private Hugging Face Gradio Spaces. Keep tokens on the server.
 HF_TOKEN=os.getenv("HF_TOKEN","")
 MUSIC_SPACE_URL=os.getenv("MUSIC_SPACE_URL","").strip()
-VIDEO_SPACE_URL=os.getenv("VIDEO_SPACE_URL","").strip()
+VIDEO_SPACE_URL=os.getenv("VIDEO_SPACE_URL","FrameAI4687/Omni-Video-Factory").strip()
 MUSIC_SPACE_API=os.getenv("MUSIC_SPACE_API","/predict")
 VIDEO_SPACE_API=os.getenv("VIDEO_SPACE_API","auto")
 MUSIC_SPACE_ARGS=os.getenv("MUSIC_SPACE_ARGS_JSON",'["$prompt"]')
@@ -212,7 +212,7 @@ async def video(req:GenerateRequest):
     ]
     clips=[]
     for index, direction in enumerate(scene_directions, start=1):
-        scene_prompt=(f"{req.prompt.strip()}\\n\\nCreate film segment {index} of {VIDEO_90_SCENES}. {direction} "
+        scene_prompt=(f"{req.prompt.strip()}\n\nCreate film segment {index} of {VIDEO_90_SCENES}. {direction} "
                       'Maintain consistent subject identity, setting, lighting, color palette, and cinematic style. This segment should feel like the next part of one film.')
         payload=req.model_dump()
         payload.update({'duration':VIDEO_SCENE_SECONDS,'scene_prompt':scene_prompt,'prompt':scene_prompt,'mode':'Text to Video'})
@@ -223,7 +223,7 @@ async def video(req:GenerateRequest):
     final_name=uuid.uuid4().hex+'_90sec.mp4'
     final_path=OUT/final_name
     try:
-        list_file.write_text(''.join(f"file '{p.as_posix()}'\\n" for p in clips),encoding='utf-8')
+        list_file.write_text(''.join(f"file '{p.as_posix()}'\n" for p in clips),encoding='utf-8')
         subprocess.run(['ffmpeg','-y','-f','concat','-safe','0','-i',str(list_file),'-t','90','-c:v','libx264','-preset','veryfast','-crf','23','-c:a','aac','-movflags','+faststart',str(final_path)],check=True,capture_output=True,timeout=1200)
     except (subprocess.SubprocessError,OSError) as exc:
         raise HTTPException(502,detail=f'Video segments were generated but could not be assembled: {str(exc)[:180]}')
