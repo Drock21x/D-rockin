@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+static/assets/
+outputs/*
+!outputs/.gitkeep
+.env
+.codespaces-logs/
