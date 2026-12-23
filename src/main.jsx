@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { Music2, Video, AudioLines, Play, Square, Sparkles, Disc3, Library, Settings2, LoaderCircle, WandSparkles } from 'lucide-react';
 import './style.css';
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\\/$/, '');
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 const apiUrl = (path) => `${API_BASE}${path}`;
 
 function App() {
@@ -18,12 +18,12 @@ function App() {
   const [videoDuration,setVideoDuration]=useState(90);
   const [playing,setPlaying]=useState(false);
 
-  useEffect(()=>{fetch(apiUrl('/api/health').then(r=>r.json()).then(d=>{setHealth(d);setStatus('Studio ready')}).catch(()=>setStatus('Start the model server to enable AI generation'));fetch(apiUrl('/api/engines').then(r=>r.json()).then(setHealth).catch(()=>{});fetch(apiUrl('/api/projects').then(r=>r.json()).then(d=>setHistory((d.projects||[]).map(p=>({type:p.kind,prompt:p.prompt,id:p.id,date:p.created_at,file:p.url})))) .catch(()=>{})},[]);
+  useEffect(()=>{fetch(apiUrl('/api/health')).then(r=>r.json()).then(d=>{setHealth(d);setStatus('Studio ready')}).catch(()=>setStatus('Start the model server to enable AI generation'));fetch(apiUrl('/api/engines')).then(r=>r.json()).then(setHealth).catch(()=>{});fetch(apiUrl('/api/projects')).then(r=>r.json()).then(d=>setHistory((d.projects||[]).map(p=>({type:p.kind,prompt:p.prompt,id:p.id,date:p.created_at,file:p.url ? apiUrl(p.url) : null})))) .catch(()=>{})},[]);
   async function generate() {
     if(!prompt.trim()) return;
     setBusy(true); setResult(null); setStatus('Sending your idea to the AI model…');
     try {
-      const r=await fetch(tab==='music'?'/api/music':'/api/video',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt,style:'',duration:tab==='music'?12:videoDuration,lyrics:'',title:'',mode:'song'})});
+      const r=await fetch(apiUrl(tab==='music'?'/api/music':'/api/video'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt,style:'',duration:tab==='music'?12:videoDuration,lyrics:'',title:'',mode:'song'})});
       const d=await r.json();
       if(!r.ok) throw new Error(d.detail||d.error||'Generation could not start');
       setResult(d);
