@@ -17,7 +17,7 @@ LIBRARY=OUT/"library.json"
 
 # Optional public/private Hugging Face Gradio Spaces. Keep tokens on the server.
 HF_TOKEN=os.getenv("HF_TOKEN","")
-MUSIC_SPACE_URL=os.getenv("MUSIC_SPACE_URL","facebook/MusicGen").strip()
+MUSIC_SPACE_URL=os.getenv("MUSIC_SPACE_URL","ACE-Music/ACE-Music-V1-Flash").strip()
 VIDEO_SPACE_URL=os.getenv("VIDEO_SPACE_URL","FrameAI4687/Omni-Video-Factory").strip()
 MUSIC_SPACE_API=os.getenv("MUSIC_SPACE_API","auto")
 VIDEO_SPACE_API=os.getenv("VIDEO_SPACE_API","auto")
