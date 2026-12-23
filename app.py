@@ -37,7 +37,8 @@ BEAT_URL=os.getenv("BEAT_URL","").rstrip("/")
 app=FastAPI(title="D-rockin&rollin",version="1.1.0")
 
 # Permit the GitHub Pages frontend (and any explicitly configured frontend URL) to call this API.
-allowed_origins=[x.strip() for x in os.getenv("CORS_ALLOW_ORIGINS","https://drock21x.github.io").split(",") if x.strip()]
+default_origins="https://drock21x.github.io,https://localhost,http://localhost,capacitor://localhost,ionic://localhost"
+allowed_origins=[x.strip() for x in os.getenv("CORS_ALLOW_ORIGINS",default_origins).split(",") if x.strip()]
 app.add_middleware(CORSMiddleware,allow_origins=allowed_origins,allow_credentials=False,allow_methods=["GET","POST","DELETE","OPTIONS"],allow_headers=["Content-Type","Authorization"])
 
 class GenerateRequest(BaseModel):
