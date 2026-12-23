@@ -1,5 +1,20 @@
 # D-rockin&rollin
 
+## Deploy free on Render
+
+This repository includes a Render Blueprint (render.yaml) and Dockerfile. To deploy:
+
+1. Have the account owner or a parent/guardian complete any required account setup and connect GitHub to Render.
+2. In Render, choose New → Blueprint and select the Drock21x/D-rockin repository.
+3. Select the main branch and apply the Blueprint.
+4. Wait for the Docker build and /api/health check to complete. Render will provide an HTTPS onrender.com address.
+5. Add any permitted AI provider settings in the service's Environment settings. Keep tokens private; never commit them to GitHub or put them in browser code.
+
+Free Render web services are for testing, not production. They sleep after 15 minutes without inbound traffic, so the first visit after idle may take about a minute to wake. The filesystem is temporary: generated media and the local project library can be lost when the service restarts, sleeps, or redeploys. This Blueprint does not create a database.
+
+Before sharing the public URL, add authentication and request limits to the generation endpoints. AI provider usage remains subject to each provider's own free allowance and terms; hosting the app does not make model generation unlimited.
+
+
 Installable music-and-video studio with a FastAPI backend and React interface.
 
 ## Free cloud AI connection
