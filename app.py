@@ -22,6 +22,8 @@ MUSIC_SPACE_API=os.getenv("MUSIC_SPACE_API","/predict")
 VIDEO_SPACE_API=os.getenv("VIDEO_SPACE_API","/predict")
 MUSIC_SPACE_ARGS=os.getenv("MUSIC_SPACE_ARGS_JSON",'["$prompt"]')
 VIDEO_SPACE_ARGS=os.getenv("VIDEO_SPACE_ARGS_JSON",'["$prompt"]')
+VIDEO_SCENE_SECONDS=int(os.getenv("VIDEO_SCENE_SECONDS","10"))
+VIDEO_90_SCENES=9
 
 # Optional custom HTTP inference endpoints (JSON in, raw media bytes out).
 MUSICGEN_URL=os.getenv("MUSICGEN_URL","").rstrip("/")
@@ -91,7 +93,8 @@ def call_gradio_space(space_url,api_name,args_json,payload,label,default_ext):
             raise ValueError("Space arguments must be a JSON array.")
         values={"$prompt":payload.get("prompt",""),"$style":payload.get("style",""),
                 "$duration":payload.get("duration",12),"$lyrics":payload.get("lyrics",""),
-                "$title":payload.get("title",""),"$mode":payload.get("mode","song")}
+                "$title":payload.get("title",""),"$mode":payload.get("mode","song"),
+                "$scene_prompt":payload.get("scene_prompt",payload.get("prompt",""))}
         args=[values.get(v,v) if isinstance(v,str) else v for v in templates]
         client=Client(space_url,hf_token=HF_TOKEN or None,verbose=False)
         result=client.predict(*args,api_name=api_name)
@@ -151,9 +154,61 @@ async def music(req:GenerateRequest):
 
 @app.post("/api/video")
 async def video(req:GenerateRequest):
-    name=await call_engine(VIDEO_URL,req.model_dump(),"video",".mp4",VIDEO_SPACE_URL,VIDEO_SPACE_API,VIDEO_SPACE_ARGS)
-    item=save_project(name,"video",req)
-    return {"ok":True,"file":item["url"],"project":item}
+    if req.duration != 90:
+        name=await call_engine(VIDEO_URL,req.model_dump(),"video",".mp4",VIDEO_SPACE_URL,VIDEO_SPACE_API,VIDEO_SPACE_ARGS)
+        item=save_project(name,"video",req)
+        return {"ok":True,"file":item["url"],"project":item}
+
+    if not shutil.which("ffmpeg"):
+        raise HTTPException(503,detail="90-second assembly requires FFmpeg on the app server.")
+    if not (VIDEO_SPACE_URL or VIDEO_URL):
+        raise HTTPException(503,detail="90-second video AI is not configured. Add a compatible public Gradio Space or video endpoint in the server environment.")
+
+    # Nine consecutive 10-second scenes are generated independently, then joined.
+    # A failed scene stops the job rather than returning a misleading partial video.
+    scene_directions = [
+        "Opening establishing shot; introduce the setting and atmosphere.",
+        "Move closer to the main subject; establish the central visual idea.",
+        "Show the first important action or change in the scene.",
+        "Use a fresh camera angle while keeping the same visual world.",
+        "Build energy with more movement and environmental detail.",
+        "Show the central visual moment; make it the sequence's high point.",
+        "Shift to a new perspective and begin resolving the action.",
+        "Ease the movement and show the result of the central moment.",
+        "Finish with a memorable wide closing shot that feels conclusive."
+    ]
+    clips=[]
+    for index, direction in enumerate(scene_directions, start=1):
+        scene_prompt = (
+            f"{req.prompt.strip()}\n\n"
+            f"Create scene {index} of {VIDEO_90_SCENES} in one continuous 90-second film. "
+            f"{direction} Keep the same subjects, setting, color palette, lighting, "
+            "and cinematic style as the other scenes. Avoid titles, captions, logos, "
+            "or abrupt changes in subject identity."
+        )
+        payload=req.model_dump()
+        payload.update({"duration":VIDEO_SCENE_SECONDS,"scene_prompt":scene_prompt,"prompt":scene_prompt,"mode":"video"})
+        clip=await call_engine(VIDEO_URL,payload,f"video scene {index}"," .mp4".strip(),VIDEO_SPACE_URL,VIDEO_SPACE_API,VIDEO_SPACE_ARGS)
+        clips.append(OUT/clip)
+
+    list_file=OUT/(uuid.uuid4().hex+"_concat.txt")
+    final_name=uuid.uuid4().hex+"_90sec.mp4"
+    final_path=OUT/final_name
+    try:
+        list_file.write_text("".join(f"file '{p.as_posix()}'\\n" for p in clips),encoding="utf-8")
+        subprocess.run(
+            ["ffmpeg","-y","-f","concat","-safe","0","-i",str(list_file),
+             "-t","90","-c:v","libx264","-preset","veryfast","-crf","23",
+             "-c:a","aac","-movflags","+faststart",str(final_path)],
+            check=True,capture_output=True,timeout=900
+        )
+    except (subprocess.SubprocessError,OSError) as exc:
+        raise HTTPException(502,detail=f"Video scenes were generated but could not be assembled: {str(exc)[:180]}")
+    finally:
+        list_file.unlink(missing_ok=True)
+
+    item=save_project(final_name,"video-90s",req,{"scenes":len(clips),"scene_seconds":VIDEO_SCENE_SECONDS})
+    return {"ok":True,"file":item["url"],"project":item,"duration":90,"scenes":len(clips)}
 
 @app.post("/api/music-video")
 async def music_video(req:GenerateRequest):
