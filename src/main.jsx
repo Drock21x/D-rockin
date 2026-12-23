@@ -25,7 +25,7 @@ function App() {
     if(!prompt.trim()) return;
     setBusy(true); setResult(null); setError(''); setStatus('Sending your idea to the AI model…');
     try {
-      const r=await fetch(apiUrl(tab==='music'?'/api/music':'/api/video'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt,style:'',duration:tab==='music'?12:videoDuration,lyrics:'',title:'',mode:'song'})});
+      const r=await fetch(apiUrl(tab==='music'?'/api/music':'/api/video'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt,style:'',duration:tab==='music'?30:videoDuration,lyrics:'',title:'',mode:'song'})});
       const d=await r.json();
       if(!r.ok) throw new Error(d.detail||d.error||'Generation could not start');
       setResult(d);
@@ -52,7 +52,7 @@ function App() {
     <section className="hero"><div className="eyebrow"><Sparkles size={14}/> CREATE WITH AI</div><h2>Turn your ideas<br/><em>into sound & vision.</em></h2><p>Build beats, dream up songs, and bring music videos to life with AI.</p></section>
     <nav>{[['music',Music2,'Music lab'],['video',Video,'Video lab'],['beats',Disc3,'Beat pad'],['library',Library,'My projects']].map(([id,Icon,label])=><button className={tab===id?'active':''} onClick={()=>setTab(id)} key={id}><Icon size={17}/>{label}</button>)}</nav>
     {tab==='music'||tab==='video'?<section className="panel">
-      <div className="panel-title"><div className="round"><WandSparkles/></div><div><h3>{tab==='music'?'AI music creator':'AI video creator'}</h3><p>{tab==='music'?'Describe the sound you want to hear.':'Describe the visuals you want to see.'}</p></div></div>
+      <div className="panel-title"><div className="round"><WandSparkles/></div><div><h3>{tab==='music'?'AI music creator':'AI video creator'}</h3><p>{tab==='music'?'Describe the original song you want the AI to compose (up to 30 seconds per generation).':'Describe the visuals you want to see.'}</p></div></div>
       <label>{tab==='music'?'YOUR MUSIC IDEA':'YOUR VIDEO IDEA'}</label>
       <textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={tab==='music'?'Example: An upbeat rock anthem with electric guitar, powerful drums, and an unforgettable chorus…':'Example: A cinematic night drive through a neon city, energetic cuts timed to a rock soundtrack…'}/>
       {tab==='video'&&<div className="duration-choice"><label htmlFor="video-duration">VIDEO LENGTH</label><select id="video-duration" value={videoDuration} onChange={e=>setVideoDuration(Number(e.target.value))}><option value={12}>12 seconds · quick clip</option><option value={90}>90 seconds · assembled from five segments</option></select><small>90-second mode requests five 20-second segments and joins them into one MP4. Actual output depends on the video provider.</small></div>}
