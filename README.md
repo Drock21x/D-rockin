@@ -101,3 +101,22 @@ job stops with a clear message rather than switching accounts/providers to get
 around that limit. Wait for the quota to reset, or configure a separately authorized
 provider with its own permitted quota. The app does not guarantee uninterrupted
 free generation because public GPU demos can queue, pause, or change their APIs.
+
+
+## Run in GitHub Codespaces
+
+This repository includes a Codespaces development container in `.devcontainer/`.
+
+1. Open the repository: https://github.com/Drock21x/D-rockin
+2. Select **Code → Codespaces → Create codespace on main**. If Codespaces is unavailable or the account's free allowance is exhausted, GitHub may ask the account owner to review billing or usage.
+3. Wait for the first setup to install Python and Node dependencies. The startup script launches the FastAPI backend on port 8000 and Vite on port 5173.
+4. In the **Ports** panel, open port **5173** to use the studio. Port 8000 is the backend API and is kept private by default.
+5. The Music and Video labs will only generate media after compatible provider endpoints are configured in the Codespace environment. No API keys are included in this repository. Do not commit tokens or put them in frontend code.
+
+To inspect startup logs, use the terminal:
+```bash
+tail -f .codespaces-logs/api.log
+tail -f .codespaces-logs/web.log
+```
+
+Stop the Codespace when finished to avoid using more of its included compute allowance. Codespaces is a development/testing environment, not permanent hosting. Its usage limits and availability depend on the GitHub account's current plan and policy.
