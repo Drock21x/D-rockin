@@ -20,6 +20,11 @@ Each endpoint must accept JSON POST {prompt, style, duration, lyrics, title, mod
 
 Local models avoid per-generation API fees but still require capable hardware, electricity, storage and potentially hosting. A phone can control a model running on a separate computer; it usually cannot run large video models itself.
 
+## Build the web interface
+Node.js 20+: run `npm install` then `npm run build`. The Vite build writes the React studio into `static/`, which FastAPI serves.
+
+For local UI development, start the FastAPI server on port 8000 (`uvicorn app:app --reload --port 8000`) and run `npm run dev` in a second terminal.
+
 ## Run
 Python 3.11+:
 ```bash
